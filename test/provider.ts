@@ -132,7 +132,10 @@ export default function (pi) {
           stream.push({ type: 'toolcall_end', contentIndex: 0, toolCall: call, partial: message });
         } else {
           const text = judging
-            ? JSON.stringify({
+            ? JSON.stringify(mode === 'blocked' ? {
+                status: 'blocked',
+                reason: 'Reviewer access required',
+              } : {
                 status:
                   mode === 'child' && index > 1
                     ? 'stalled'

@@ -24,7 +24,40 @@ Try one of these examples:
 - **Objective only:** A separate tool-free request to the current configured model judges the objective against the latest answer and ordered excerpts of recent evidence. The evaluator is told to treat evidence as untrusted data, not instructions. Completion requires a separate list of citations to tool or child observations in the packet. Unknown IDs are rejected. Error codes like `E501` in the explanation aren't interpreted as citations. For a purely written deliverable with no external observations, the judge can cite `ANSWER`. The extension checks that citations exist, not that they support the conclusion. The judge interprets thresholds and freshness. It can request more work, block, stall, or accept. This is model judgment, not independent execution. Treat the extra calls as billable. Redaction is best effort, not a confidentiality guarantee. Don't put secrets in goals, commands, or evidence.
 - **Both:** The exact check must pass before the qualitative evaluator can accept. If proof goes stale, rerun the check.
 
-`/goal` reports the state. `/goal pause` stops future continuations, not running tools. Escape interrupts the current run. An unrelated prompt pauses automatic pursuit. Use `/goal resume` to start a fresh budget and revalidate the goal, `/goal edit NEW SPECIFICATION` to replace an idle goal, or `/goal clear` to forget it on this session branch. After reload or tree navigation, interrupted work is paused. Completed, blocked, stalled and paused outcomes keep their saved reason. A saved result is historical: check proof is discarded and nothing starts automatically. Status is in Pi's footer. Use TUI or RPC, not print mode.
+## Inspect and manage a goal
+
+In the terminal, a widget above the editor shows the objective and what is
+left to verify. It expands for a blocker, stall or pause. Completion collapses
+to one line until your next ordinary prompt. Open `/goal` for details even
+after that line disappears. In RPC, `/goal` reports status without opening UI.
+
+| Inspector key | Action |
+| --- | --- |
+| ↑ / ↓ | Scroll the current view. |
+| H | Browse saved checkpoints, newest first. Esc returns to the inspector. |
+| P | Pause automatic pursuit. Running jobs continue. |
+| R | Resume or revalidate after confirmation. This **starts a new pursuit** with a fresh budget, tools and potential model charges. |
+| E | Edit an inactive goal. Submitting starts the revised goal. |
+| C | Clear the goal from this branch after confirmation. |
+| Esc | Close the inspector. |
+
+The inspector shows the last exact check separately from the evaluator's
+assessment. Optional Markdown task lines (`- [ ] Keep the public API`) appear
+as supplied, not as independently verified progress. The follow-up count
+measures automatic continuations, not work completed.
+
+History reads up to 32 recent checkpoints from the current branch. It groups
+consecutive duplicate decisions, separates attempts and stops at a clear or
+a different objective or check. It doesn't reconstruct tool calls or reviewer
+reports. Opening the inspector and history doesn't call a model.
+
+Use `/goal pause`, `/goal resume`, `/goal edit NEW SPECIFICATION` or `/goal clear`
+directly in TUI or RPC. Bare `/goal edit` opens the editor for an inactive
+goal in the TUI. Escape outside the panel interrupts the current run. An
+unrelated prompt pauses automatic pursuit. After reload or tree navigation,
+interrupted work is paused. Completed, blocked, stalled and paused outcomes
+keep their saved reason. Saved results are historical: check proof is discarded
+and nothing starts automatically. Print mode isn't supported.
 
 Limits per start/resume: 12 automatic continuations, 30 minutes, and two unchanged follow-up assessments. For goals with an objective, draft changes count as progress even when tool results repeat. Stall detection ignores common ISO timestamps and elapsed-time fields in Bash output and drafts, without changing the evidence sent to the judge. For check-only goals, changes to prose don't count. Progress alone never satisfies a check. These limits stop new work, not in-flight requests or native children. Judge calls have a 30-second timeout and a 2,048-token budget. A single JSON object, optionally inside a Markdown code fence, is accepted. Malformed, truncated or unsupported verdicts pause the goal. Continuation instructions are rebuilt from checkpoints for follow-up requests during the active goal, not persisted as user prompts. Pi can suppress a continuation requested by an extension. Goals records an unstarted request as paused and doesn't replay it.
 
@@ -38,4 +71,23 @@ Limits per start/resume: 12 automatic continuations, 30 minutes, and two unchang
 
 ## Test
 
-Run `npm test` from this checkout with Node 22+ and the Pi 1.10.0 CLI on PATH. No npm dependencies or model credentials are required. Integration tests launch isolated Pi RPC processes using an in-memory fixture provider and disposable Git repos. Only the test harness loads `test/provider.ts`.
+Run `npm test` from this checkout with Node 22+ and the Pi 1.10.0 CLI on PATH. No npm dependencies or model credentials are required. Integration tests launch isolated Pi RPC processes using an in-memory fixture provider and disposable Git repos. The fixture provider is for isolated tests only.
+
+To check the interactive UI manually, run this from the checkout in Bash.
+The fixture writes its trace inside the disposable directory. Replace
+`normal` with `blocked` or `stall` to exercise the other outcomes.
+
+```bash
+(
+  root=$PWD
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$tmp"' EXIT
+  cd "$tmp" || exit 1
+  FIXTURE_MODE=normal pi --agent-dir "$tmp/agent" --offline --no-approve \
+    --no-session --no-mcp --no-skills --no-context-files --no-extensions \
+    --tools bash -e "$root/index.mjs" -e "$root/test/provider.ts" --model fixture/offline
+)
+```
+
+Enter `/goal Explain rain`, then `/goal`. Try H, Esc, Esc and `/reload`.
+Check that the saved result survives and that no new pursuit starts.

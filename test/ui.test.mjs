@@ -30,7 +30,7 @@ test('inspector adapts, keeps criteria separate from proof and gates action keys
   const component = panel(current);
   const wide = component.render(90).join('\n');
   assert.match(wide, /Criteria · as supplied/);
-  assert.match(wide, /Keep API/);
+  assert.match(wide, /\[ \] Keep API/);
   assert.match(wide, /Last check · not verified/);
   assert.match(wide, /│/);
   assert.ok(component.render(28).every((line) => line.length <= 28 && !line.includes('│')));

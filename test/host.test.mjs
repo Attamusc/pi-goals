@@ -201,6 +201,14 @@ test('Pi: queued human input takes precedence over automatic work', async (t) =>
   assert.equal(trace.at(-1).state.status, 'paused');
 });
 
+test('Pi: a blocked verdict preserves the decision without a follow-up', async (t) => {
+  const trace = await run(t, 'blocked');
+  assert.equal(trace.at(-1).state.status, 'blocked');
+  assert.equal(trace.at(-1).state.reason, 'Reviewer access required');
+  assert.equal(trace.filter((e) => e.event === 'provider').length, 1);
+  assert.equal(trace.filter((e) => e.event === 'judge').length, 1);
+});
+
 test('Pi: stall after two unchanged assessments', async (t) => {
   const trace = await run(t, 'stall');
   assert.equal(trace.at(-1).state.status, 'stalled', JSON.stringify(trace));

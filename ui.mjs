@@ -69,8 +69,8 @@ function summary(goal, state, width, theme, { visibleWidth, wrapTextWithAnsi }) 
   const objective = [];
   const criteria = [];
   for (const line of goal.objective?.split('\n') ?? []) {
-    const item = /^\s*[-*] \[[ xX]\]\s+(.+)/.exec(line);
-    if (item) criteria.push(...wrap('• ' + item[1], right));
+    const item = /^\s*[-*] (\[[ xX]\]\s+.+)/.exec(line);
+    if (item) criteria.push(...wrap(item[1], right));
     else if (line.trim()) objective.push(...wrap(line, left));
   }
   const details = [];
