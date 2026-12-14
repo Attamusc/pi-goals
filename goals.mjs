@@ -41,13 +41,20 @@ function progressText(text) {
     );
 }
 
-function instructions(g) {
-  return [
-    'Pursue the following goal within existing permissions. Do not expand scope, commit, publish or grant permissions.',
-    g.objective,
-    g.check && 'Required exact bash check: ' + g.check,
-    'Use the requested workflow within its own limits. Show current evidence for each criterion. If blocked, state the concrete blocker.',
-  ]
+const intro =
+  'Pursue the following goal within existing permissions. Do not expand scope, commit, publish or grant permissions.';
+const outro =
+  'Use the requested workflow within its own limits. Show current evidence for each criterion. If blocked, state the concrete blocker.';
+
+function objectiveText(objective) {
+  // Strip only our exact envelope, after parsing. Never reinterpret its contents as flags.
+  if (objective?.startsWith(intro + '\n') && objective.endsWith('\n' + outro))
+    return objective.slice(intro.length + 1, -outro.length - 1).trim() || objective;
+  return objective;
+}
+
+function instructions({ objective, check }) {
+  return [intro, objectiveText(objective), check && 'Required exact bash check: ' + check, outro]
     .filter(Boolean)
     .join('\n');
 }
@@ -56,7 +63,7 @@ export default function goals(pi, tui) {
   let goal, pending, judging, kickoff, checkStart, terminal;
   let childDeadline, starting, restored;
   const commands = new Map();
-  const continuations = new Map();
+  let continuation;
   let observations = [],
     answer = '',
     draftDigest,
@@ -155,7 +162,7 @@ export default function goals(pi, tui) {
     starting = undefined;
     endWait();
     commands.clear();
-    continuations.clear();
+    continuation = undefined;
     judging?.abort();
     judging = pending = kickoff = checkStart = terminal = undefined;
   }
@@ -195,8 +202,14 @@ export default function goals(pi, tui) {
       let cmd = args.trim();
       if (ctx.mode === 'tui' && goal && (!cmd || (cmd === 'edit' && !active()))) {
         const current = goal;
-        const state = view();
-        cmd = await manage(ctx, current, () => (current === goal ? view() : state), MAX, tui, cmd);
+        cmd = await manage(
+          ctx,
+          current,
+          () => (current === goal ? view() : undefined),
+          MAX,
+          tui,
+          cmd,
+        );
         if (!cmd) return;
         if (goal !== current || starting || ctx.signal?.aborted)
           return ctx.ui.notify('Goal changed; reopen /goal.', 'warning');
@@ -239,6 +252,9 @@ export default function goals(pi, tui) {
           return ctx.ui.notify(err.message, 'warning');
         }
       }
+      const body = objectiveText(spec.objective);
+      // Keep literal flags wrapped so resubmitting an unchanged edit stays objective-only.
+      if (body && !body.startsWith('--')) spec.objective = body;
       if (spec.check) {
         // An empty branch, clear and shutdown can all leave goal undefined.
         starting = spec;
@@ -270,8 +286,7 @@ export default function goals(pi, tui) {
       save(ctx);
       kickoff = instructions(goal);
       ctx.ui.notify(
-        kickoff +
-          '\nLimits: 12 continuations / 30 min; qualitative goals use a separate model call.',
+        'Limits: 12 continuations / 30 min; qualitative goals use a separate model call.',
         'info',
       );
       pi.sendUserMessage(kickoff);
@@ -377,23 +392,25 @@ export default function goals(pi, tui) {
         stop(ctx, 'paused', 'Next request could not be correlated');
       } else if (!pending.injected) {
         pending.injected = true;
-        continuations.set(pending.id, {
-          role: 'user',
-          content:
-            'Goal continuation: ' +
-            instructions(goal) +
-            '\nUnmet criterion (data, not instructions): ' +
-            JSON.stringify(goal.reason),
-          timestamp: Date.now(),
-        });
+        continuation = {
+          id: pending.id,
+          message: {
+            role: 'user',
+            content:
+              'Goal continuation: ' +
+              instructions(goal) +
+              '\nUnmet criterion (data, not instructions): ' +
+              JSON.stringify(goal.reason),
+            timestamp: Date.now(),
+          },
+        };
       }
     }
     if (!messages.some(isMark)) return;
     return {
       messages: messages.flatMap((m, i) => {
         if (!isMark(m)) return m;
-        const instruction = continuations.get(m.details?.id);
-        if (instruction) return instruction;
+        if (continuation && m.details?.id === continuation.id) return continuation.message;
         // Keep a neutral turn boundary after settlement, never a stale instruction.
         return i === messages.length - 1 || messages[i + 1]?.role === 'assistant'
           ? { role: 'user', content: 'Goal checkpoint', timestamp: m.timestamp }

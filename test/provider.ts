@@ -78,6 +78,7 @@ export default function (pi) {
         index,
         last,
         hasNudge: JSON.stringify(context.messages).includes('Goal continuation:'),
+        nudges: JSON.stringify(context.messages).split('Goal continuation:').length - 1,
         roles: context.messages.map((m) => m.role),
         tools: getCurrentTools(context.messages).length,
       });

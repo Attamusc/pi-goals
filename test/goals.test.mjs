@@ -644,6 +644,24 @@ test('host cancellation with a custom reason is reported as interruption', async
   assert.equal(h.latest().reason, 'Evaluation interrupted');
 });
 
+test('reusing a kickoff as an objective does not nest instructions or activate flags', async () => {
+  const first = host();
+  await first.run('goal', 'Describe the parser');
+  const wrapped = first.messages[0];
+  const h = host();
+  await h.run('goal', wrapped);
+  await h.run('goal', 'pause');
+  await h.run('goal', 'resume');
+  assert.deepEqual(h.messages, [wrapped, wrapped]);
+  assert.equal(h.latest().objective, 'Describe the parser');
+  assert.equal(h.notices.some((text) => text.includes(wrapped)), false);
+  await h.run('goal', 'clear');
+  const literal = wrapped.replace('Describe the parser', '--check true');
+  await h.run('goal', literal);
+  assert.equal(h.latest().check, undefined);
+  assert.equal(h.messages.at(-1), literal);
+});
+
 test('a fresh objective keeps its leading edit verb', async () => {
   const h = host();
   await h.run('goal', 'edit only the introduction');

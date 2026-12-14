@@ -98,6 +98,8 @@ test('Pi: premature final answer gets one continuation and a separate tool-free 
   const calls = trace.filter((e) => e.event === 'provider');
   assert.equal(calls.length, 2, JSON.stringify(trace));
   assert.match(calls[1].last, /Goal continuation/);
+  assert.doesNotMatch(calls[1].last, /Goal checkpoint/);
+  assert.equal(calls[1].last.match(/Pursue the following goal/g)?.length, 1);
   assert.equal(trace.filter((e) => e.event === 'judge' && !e.tools).length, 2);
   assert.equal(trace.at(-1).state.status, 'complete');
   assert.match(trace.at(-1).state.reason, /\bANSWER\b/);
@@ -211,6 +213,7 @@ test('Pi: a blocked verdict preserves the decision without a follow-up', async (
 
 test('Pi: stall after two unchanged assessments', async (t) => {
   const trace = await run(t, 'stall');
+  assert.deepEqual(trace.filter((e) => e.event === 'provider').map((e) => e.nudges), [0, 1, 1]);
   assert.equal(trace.at(-1).state.status, 'stalled', JSON.stringify(trace));
   assert.equal(trace.at(-1).state.used, 2);
 });
