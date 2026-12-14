@@ -4,7 +4,7 @@ import { checkpoints, STATE } from '../checkpoints.mjs';
 import { describe, inspector, widgetLines } from '../ui.mjs';
 
 const goal = { status: 'active', objective: 'Fix the parser', used: 0, reason: 'Starting' };
-const theme = { fg: (_, text) => text };
+const theme = { fg: (_, text) => text, bg: (_, text) => text, bold: (text) => text };
 const columns = {
   visibleWidth: (line) => line.length,
   matchesKey: (data, key) => data === key,
@@ -12,17 +12,17 @@ const columns = {
   wrapTextWithAnsi: (text, width) => text.match(new RegExp('.{1,' + width + '}', 'g')),
 };
 
-function panel(current, branch = []) {
-  const screen = { terminal: { rows: 30 }, requestRender() {} };
+function panel(current, branch = [], rows = 30, view = () => describe(current, {})) {
+  const screen = { terminal: { rows }, requestRender() {} };
   const keys = { matches: (data, key) => key === 'tui.select.' + data };
-  const ui = { custom: (create) => create(screen, theme, keys, (action) => action) };
-  return inspector(
-    { ui, sessionManager: { getBranch: () => branch } },
-    current,
-    () => describe(current, {}),
-    12,
-    columns,
-  );
+  const ui = {
+    custom(create, options) {
+      assert.equal(options.overlay, true);
+      assert.equal(options.overlayOptions.anchor, 'center');
+      return create(screen, theme, keys, (action) => action ?? 'closed');
+    },
+  };
+  return inspector({ ui, sessionManager: { getBranch: () => branch } }, current, view, 12, columns);
 }
 
 test('inspector adapts, keeps criteria separate from proof and gates action keys', () => {
@@ -39,6 +39,43 @@ test('inspector adapts, keeps criteria separate from proof and gates action keys
   const complete = panel({ ...current, status: 'complete' });
   assert.equal(complete.handleInput('r'), 'resume');
   assert.equal(complete.handleInput('e'), 'edit');
+});
+
+test('a replaced goal retires stale inspector actions', () => {
+  let state = describe(goal, {});
+  const component = panel(goal, [], 30, () => state);
+  assert.match(component.render(70).join(' '), /Pause/);
+  state = undefined;
+  assert.match(component.render(70).join(' '), /Goal changed/);
+  assert.equal(component.handleInput('p'), 'closed');
+});
+
+test('short terminal keeps controls and the outstanding criterion visible', () => {
+  const combined = { ...goal, check: 'true', used: 1, proof: { ok: true }, reason: 'Need review' };
+  assert.equal(describe(combined, {}).reason, 'Need review');
+  const lines = panel(combined, [], 8).render(40);
+  assert.ok(lines.length <= 6);
+  assert.match(lines.join(' '), /Pause/);
+  assert.match(lines.join(' '), /Close/);
+});
+
+test('the overlay keeps actions visible while scrolling and resizing', () => {
+  const component = panel({ ...goal, objective: 'line\n'.repeat(80) + 'final line' });
+  for (const width of [96, 42, 28]) {
+    const lines = component.render(width);
+    assert.match(lines[0], /^┏.*goal/);
+    assert.ok(lines.every((line) => line.length <= width));
+    assert.ok(lines.length <= 24);
+    assert.match(lines.join(' '), /Pause/);
+    assert.match(lines.join(' '), /↑↓/);
+  }
+  for (let i = 0; i < 100; i++) component.handleInput('down');
+  assert.match(component.render(42).join(' '), /final line/);
+  component.handleInput('h');
+  assert.match(component.render(42)[0], /History/);
+  component.handleInput('q');
+  assert.match(component.render(42).join(' '), /final line/);
+  assert.equal(component.handleInput('q'), 'closed');
 });
 
 test('history shows adjacent attempts, not tools, cleared goals or unrelated objectives', () => {

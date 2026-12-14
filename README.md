@@ -28,7 +28,7 @@ Try one of these examples:
 
 In the terminal, a widget above the editor shows the objective and what is
 left to verify. It expands for a blocker, stall or pause. Completion collapses
-to one line until your next ordinary prompt. Open `/goal` for details even
+to one line until your next ordinary prompt. Open `/goal` for a centered inspector over the conversation, even
 after that line disappears. In RPC, `/goal` reports status without opening UI.
 
 | Inspector key | Action |
@@ -39,7 +39,7 @@ after that line disappears. In RPC, `/goal` reports status without opening UI.
 | R | Resume or revalidate after confirmation. This **starts a new pursuit** with a fresh budget, tools and potential model charges. |
 | E | Edit an inactive goal. Submitting starts the revised goal. |
 | C | Clear the goal from this branch after confirmation. |
-| Esc | Close the inspector. |
+| Esc or Q | Return from history or close the inspector. |
 
 The inspector shows the last exact check separately from the evaluator's
 assessment. Optional Markdown task lines (`- [ ] Keep the public API`) appear

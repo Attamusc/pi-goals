@@ -29,7 +29,7 @@ export function describe(goal, { restored, waiting, judging, pending, checking }
       phase = 'continuing';
     } else if (checking) {
       reason = 'Verifying the exact check';
-    } else if (proof) {
+    } else if (proof && !(proof.ok && goal.objective && used)) {
       reason = proof.ok ? 'Last check passed' : 'Last check failed';
     } else if (!used || reason.startsWith('Waiting for native results:')) {
       reason = check ? 'Exact check pending' : 'Awaiting evidence';
@@ -118,9 +118,31 @@ function historyLines(rows, width, theme, wrap) {
   return lines;
 }
 
+function frame(title, body, footer, width, theme, { truncateToWidth, visibleWidth }) {
+  const border = (text) => theme.fg('borderAccent', text);
+  const shadow = theme.fg('dim', '░');
+  const heading = truncateToWidth(title, width);
+  const row = (text) => {
+    const line = truncateToWidth(text, width);
+    const padded = ' ' + line + ' '.repeat(width - visibleWidth(line) + 1);
+    return border('┃') + theme.bg('customMessageBg', padded) + border('┃') + shadow;
+  };
+  const rule = '━'.repeat(width + 2);
+  return [
+    border('┏━') +
+      theme.bold(heading) +
+      border('━'.repeat(width - visibleWidth(heading) + 1) + '┓'),
+    ...body.map(row),
+    border('┣' + rule + '┫') + shadow,
+    ...footer.map(row),
+    border('┗' + rule + '┛') + shadow,
+    theme.fg('dim', '  ' + '░'.repeat(width + 3)),
+  ];
+}
+
 export function inspector(ctx, goal, view, max, kit) {
-  const { matchesKey, truncateToWidth, wrapTextWithAnsi } = kit;
-  return ctx.ui.custom((screen, theme, keys, done) => {
+  const { matchesKey, wrapTextWithAnsi } = kit;
+  const create = (screen, theme, keys, done) => {
     let history;
     const offsets = { summary: 0, history: 0 };
     const page = () => (history ? 'history' : 'summary');
@@ -128,38 +150,52 @@ export function inspector(ctx, goal, view, max, kit) {
     const primary = goal.status === 'complete' ? 'Revalidate' : 'Resume';
     return {
       invalidate() {},
-      render(width) {
+      render(columns) {
+        const width = Math.max(1, columns - 5);
         const state = view();
+        if (!state)
+          return [kit.truncateToWidth('Goal changed · Esc to close, /goal to reopen', columns)];
         const title = history
-          ? theme.fg('accent', '/goal · History · newest first')
-          : theme.fg(state.color, '/goal · ' + state.phase + state.saved);
+          ? theme.fg('accent', ' /goal · History · newest first ')
+          : theme.fg(state.color, ' /goal · ' + state.phase + state.saved + ' ');
         const remaining = Math.max(0, Math.ceil((goal.deadline - Date.now()) / 60000));
         const budget =
           goal.used + '/' + max + ' follow-ups' + (active ? ' · ' + remaining + 'm left' : '');
         const actions = history
-          ? '↑↓ Scroll · Esc Inspector'
+          ? '↑↓ Scroll · Esc/q Inspector'
           : (active ? 'P Pause' : 'R ' + primary + ' · E Edit') +
-            ' · H History · C Clear · Esc Close';
+            ' · H History · C Clear · Esc/q Close';
         const footer = wrapTextWithAnsi(actions, Math.max(1, width)).map((line) =>
           theme.fg('accent', line),
         );
         const body = history
           ? historyLines(history, width, theme, wrapTextWithAnsi)
           : summary(goal, state, width, theme, kit);
-        const height = Math.max(1, screen.terminal.rows - footer.length - 7);
+        const limit = Math.max(1, Math.floor(screen.terminal.rows * 0.8));
+        const compact = limit < footer.length + 6 || columns < 12;
+        const height = Math.max(1, limit - footer.length - (compact ? 1 : 5));
         const position = Math.max(0, Math.min(offsets[page()], body.length - height));
         offsets[page()] = position;
         const scroll =
           body.length > height ? '↑↓ ' + (position + 1) + '/' + body.length + ' · ' : '';
-        return [
+        const status = scroll + (history ? history.length + ' saved checkpoints' : budget);
+        if (compact) {
+          return [title, ...body.slice(position, position + height), ...footer]
+            .slice(-limit)
+            .map((line) => kit.truncateToWidth(line, columns));
+        }
+        return frame(
           title,
-          ...body.slice(position, position + height),
-          theme.fg('muted', scroll + (history ? history.length + ' saved checkpoints' : budget)),
-          ...footer,
-        ].map((line) => truncateToWidth(line, width));
+          [...body.slice(position, position + height), theme.fg('muted', status)],
+          footer,
+          width,
+          theme,
+          kit,
+        );
       },
       handleInput(data) {
-        if (keys.matches(data, 'tui.select.cancel')) {
+        if (!view()) return done();
+        if (keys.matches(data, 'tui.select.cancel') || matchesKey(data, 'q')) {
           if (!history) return done();
           history = undefined;
         } else if (matchesKey(data, 'h')) {
@@ -176,6 +212,10 @@ export function inspector(ctx, goal, view, max, kit) {
         screen.requestRender();
       },
     };
+  };
+  return ctx.ui.custom(create, {
+    overlay: true,
+    overlayOptions: { width: 96, maxHeight: '80%', anchor: 'center', margin: 1 },
   });
 }
 
