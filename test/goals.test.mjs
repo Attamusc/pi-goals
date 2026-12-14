@@ -81,6 +81,25 @@ test('restoration uses current branch, not abandoned branches, and never starts 
   assert.equal(h.messages.length, 1);
 });
 
+test('saved outcomes survive reload and tree changes without restarting or reusing proof', async () => {
+  for (const status of ['complete', 'blocked', 'stalled', 'paused']) {
+    const h = host();
+    await h.run('goal', 'original');
+    Object.assign(h.latest(), { status, reason: 'prior outcome', proof: { ok: true } });
+    for (const event of ['session_start', 'session_tree']) {
+      await h.run(event, {});
+      await h.run('goal', 'pause');
+      await h.run('goal', '');
+      assert.match(h.notices.at(-1), new RegExp(status + '.*saved.*prior outcome'));
+      assert.equal(h.entries.length, 1);
+      assert.equal(h.messages.length, 1);
+    }
+    await h.run('goal', 'resume');
+    assert.equal(h.latest().status, 'active');
+    assert.equal(h.latest().proof, undefined);
+  }
+});
+
 test('bad flags and command collisions never start the model', async () => {
   const h = host();
   await h.run('goal', '--check');

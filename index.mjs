@@ -45,7 +45,7 @@ function instructions(g) {
 
 export default function goals(pi) {
   let goal, pending, judging, kickoff, checkStart, terminal;
-  let childDeadline, starting;
+  let childDeadline, starting, restored;
   const commands = new Map();
   const continuations = new Map();
   let observations = [],
@@ -60,7 +60,7 @@ export default function goals(pi) {
       : undefined;
     const label =
       goal &&
-      [goal.status, goal.used + '/' + MAX, remaining, goal.reason, goal.check, goal.objective]
+      [goal.status, restored && 'saved result', goal.used + '/' + MAX, remaining, goal.reason, goal.check, goal.objective]
         .filter(Boolean)
         .join(' · ');
     ctx.ui.setStatus('pi-goals', label ? 'Goal: ' + redact(label).slice(0, 160) : undefined);
@@ -131,9 +131,12 @@ export default function goals(pi) {
     const saved = ctx.sessionManager
       .getBranch()
       .findLast((e) => e.type === 'custom' && e.customType === STATE)?.data;
-    goal = saved
-      ? { ...saved, status: 'paused', proof: undefined, reason: 'Restored; /goal resume to revalidate' }
-      : undefined;
+    restored = !!saved;
+    goal = saved && { ...saved, proof: undefined };
+    if (active()) {
+      goal.status = 'paused';
+      goal.reason = 'Interrupted by restore; /goal resume to revalidate';
+    }
     display(ctx);
   }
   pi.on('session_start', restore);
@@ -162,7 +165,11 @@ export default function goals(pi) {
         starting = undefined;
         return ctx.ui.notify('Goal start cancelled', 'info');
       }
-      if (cmd === 'pause' && goal) return stop(ctx, 'paused', 'Paused by user');
+      if (cmd === 'pause' && goal) {
+        if (active()) stop(ctx, 'paused', 'Paused by user');
+        else ctx.ui.notify('Goal already ' + goal.status, 'info');
+        return;
+      }
       if (cmd === 'pause' || (cmd === 'resume' && !goal)) return ctx.ui.notify('No goal set', 'warning');
       if (!ctx.isIdle() || active())
         return ctx.ui.notify('Pause and finish the current run before changing goals.', 'warning');
@@ -198,6 +205,7 @@ export default function goals(pi) {
       if (spec.check && !pi.getActiveTools().includes('bash'))
         return ctx.ui.notify('The selected check requires the bash tool.', 'warning');
       cancel();
+      restored = false;
       observations = [];
       answer = turnDigest = '';
       draftDigest = lastStop = undefined;
