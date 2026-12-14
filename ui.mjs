@@ -1,3 +1,4 @@
+import { checkpoints } from './checkpoints.mjs';
 import { redact } from './evidence.mjs';
 
 function plain(value) {
@@ -96,40 +97,77 @@ function summary(goal, state, width, theme, { visibleWidth, wrapTextWithAnsi }) 
   });
 }
 
+const checkpointTime = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+function historyLines(rows, width, theme, wrap) {
+  if (!rows.length) return ['No saved checkpoints on this branch.'];
+  const lines = [];
+  for (const [i, row] of rows.entries()) {
+    if (i && row.version !== rows[i - 1].version)
+      lines.push(theme.fg('dim', '── Earlier attempt ──'));
+    const when = checkpointTime.format(new Date(row.timestamp));
+    lines.push(theme.fg('accent', plain(row.status) + ' · ' + when));
+    lines.push(...wrap(plain(row.reason), Math.max(1, width)), '');
+  }
+  return lines;
+}
+
 export function inspector(ctx, goal, view, max, kit) {
   const { matchesKey, truncateToWidth, wrapTextWithAnsi } = kit;
   return ctx.ui.custom((screen, theme, keys, done) => {
-    let offset = 0;
+    let history;
+    const offsets = { summary: 0, history: 0 };
+    const page = () => (history ? 'history' : 'summary');
     const active = goal.status === 'active';
     const primary = goal.status === 'complete' ? 'Revalidate' : 'Resume';
     return {
       invalidate() {},
       render(width) {
         const state = view();
-        const title = theme.fg(state.color, '/goal · ' + state.phase + state.saved);
+        const title = history
+          ? theme.fg('accent', '/goal · History · newest first')
+          : theme.fg(state.color, '/goal · ' + state.phase + state.saved);
         const remaining = Math.max(0, Math.ceil((goal.deadline - Date.now()) / 60000));
         const budget =
           goal.used + '/' + max + ' follow-ups' + (active ? ' · ' + remaining + 'm left' : '');
-        const actions =
-          (active ? 'P Pause' : 'R ' + primary + ' · E Edit') + ' · C Clear · Esc Close';
+        const actions = history
+          ? '↑↓ Scroll · Esc Inspector'
+          : (active ? 'P Pause' : 'R ' + primary + ' · E Edit') +
+            ' · H History · C Clear · Esc Close';
         const footer = wrapTextWithAnsi(actions, Math.max(1, width)).map((line) =>
           theme.fg('accent', line),
         );
-        const body = summary(goal, state, width, theme, kit);
+        const body = history
+          ? historyLines(history, width, theme, wrapTextWithAnsi)
+          : summary(goal, state, width, theme, kit);
         const height = Math.max(1, screen.terminal.rows - footer.length - 7);
-        offset = Math.max(0, Math.min(offset, body.length - height));
-        const scroll = body.length > height ? '↑↓ ' + (offset + 1) + '/' + body.length + ' · ' : '';
+        const position = Math.max(0, Math.min(offsets[page()], body.length - height));
+        offsets[page()] = position;
+        const scroll =
+          body.length > height ? '↑↓ ' + (position + 1) + '/' + body.length + ' · ' : '';
         return [
           title,
-          ...body.slice(offset, offset + height),
-          theme.fg('muted', scroll + budget),
+          ...body.slice(position, position + height),
+          theme.fg('muted', scroll + (history ? history.length + ' saved checkpoints' : budget)),
           ...footer,
         ].map((line) => truncateToWidth(line, width));
       },
       handleInput(data) {
-        if (keys.matches(data, 'tui.select.cancel')) return done();
-        if (keys.matches(data, 'tui.select.up')) offset--;
-        else if (keys.matches(data, 'tui.select.down')) offset++;
+        if (keys.matches(data, 'tui.select.cancel')) {
+          if (!history) return done();
+          history = undefined;
+        } else if (matchesKey(data, 'h')) {
+          history = history ? undefined : checkpoints(ctx.sessionManager.getBranch(), goal);
+          offsets.history = 0;
+        } else if (keys.matches(data, 'tui.select.up')) offsets[page()]--;
+        else if (keys.matches(data, 'tui.select.down')) offsets[page()]++;
+        else if (history) return;
         else if (active && matchesKey(data, 'p')) return done('pause');
         else if (!active && matchesKey(data, 'r')) return done('resume');
         else if (!active && matchesKey(data, 'e')) return done('edit');

@@ -9,8 +9,8 @@ import {
   snapshot,
 } from './evidence.mjs';
 import { describe, manage, widgetLines } from './ui.mjs';
+import { latest, STATE } from './checkpoints.mjs';
 
-const STATE = 'pi-goals.state.v1';
 const MARK = 'pi-goals.checkpoint.v1';
 const MAX = 12;
 const WINDOW = 30 * 60_000;
@@ -168,9 +168,7 @@ export default function goals(pi, tui) {
   }
   function restore(_, ctx) {
     cancel();
-    const saved = ctx.sessionManager
-      .getBranch()
-      .findLast((e) => e.type === 'custom' && e.customType === STATE)?.data;
+    const saved = latest(ctx.sessionManager.getBranch());
     restored = !!saved;
     goal = saved && { ...saved, proof: undefined };
     if (active()) {

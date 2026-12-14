@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { checkpoints, STATE } from '../checkpoints.mjs';
 import { describe, inspector, widgetLines } from '../ui.mjs';
 
 const goal = { status: 'active', objective: 'Fix the parser', used: 0, reason: 'Starting' };
@@ -11,11 +12,17 @@ const columns = {
   wrapTextWithAnsi: (text, width) => text.match(new RegExp('.{1,' + width + '}', 'g')),
 };
 
-function panel(current) {
+function panel(current, branch = []) {
   const screen = { terminal: { rows: 30 }, requestRender() {} };
   const keys = { matches: (data, key) => key === 'tui.select.' + data };
   const ui = { custom: (create) => create(screen, theme, keys, (action) => action) };
-  return inspector({ ui }, current, () => describe(current, {}), 12, columns);
+  return inspector(
+    { ui, sessionManager: { getBranch: () => branch } },
+    current,
+    () => describe(current, {}),
+    12,
+    columns,
+  );
 }
 
 test('inspector adapts, keeps criteria separate from proof and gates action keys', () => {
@@ -32,6 +39,46 @@ test('inspector adapts, keeps criteria separate from proof and gates action keys
   const complete = panel({ ...current, status: 'complete' });
   assert.equal(complete.handleInput('r'), 'resume');
   assert.equal(complete.handleInput('e'), 'edit');
+});
+
+test('history shows adjacent attempts, not tools, cleared goals or unrelated objectives', () => {
+  const entry = (reason, version = 'a') => ({
+    type: 'custom',
+    customType: STATE,
+    timestamp: '2026-12-13T18:03:04Z',
+    data: { ...goal, version, reason },
+  });
+  const branch = [
+    entry('before clear'),
+    { type: 'custom', customType: STATE, data: null },
+    entry('blocked'),
+    entry('waiting', 'b'),
+    entry('waiting', 'b'),
+    { type: 'message', content: 'private transcript' },
+    entry('token=private', 'b'),
+  ];
+  const rows = checkpoints(branch, goal);
+  assert.deepEqual(
+    rows.map((r) => r.reason),
+    ['token=private', 'waiting', 'blocked'],
+  );
+  assert.deepEqual(checkpoints(branch, { ...goal, objective: 'different' }), []);
+  assert.equal(
+    checkpoints(
+      Array.from({ length: 48 }, (_, i) => entry(String(i))),
+      goal,
+    ).length,
+    32,
+  );
+  const component = panel(goal, branch);
+  component.handleInput('h');
+  const lines = component.render(80).join('\n');
+  assert.match(lines, /Earlier attempt/);
+  assert.doesNotMatch(lines, /private|before clear/);
+  assert.equal(component.handleInput('c'), undefined);
+  component.handleInput('cancel');
+  assert.match(component.render(80).join('\n'), /Objective/);
+  assert.equal(component.handleInput('c'), 'clear');
 });
 
 test('the widget reports observed progress, not a budget fraction', () => {
