@@ -8,7 +8,7 @@ import {
   redact,
   snapshot,
 } from './evidence.mjs';
-import { describe, widgetLines } from './ui.mjs';
+import { describe, manage, widgetLines } from './ui.mjs';
 
 const STATE = 'pi-goals.state.v1';
 const MARK = 'pi-goals.checkpoint.v1';
@@ -194,12 +194,16 @@ export default function goals(pi, tui) {
     async handler(args, ctx) {
       if (ctx.mode === 'print' || ctx.mode === 'json')
         throw Error('/goal requires a TUI or RPC session');
-      const cmd = args.trim();
-      if (!cmd)
-        return ctx.ui.notify(
-          ctx.mode === 'tui' && goal ? view().reason : (display(ctx) ?? 'No goal set'),
-          'info',
-        );
+      let cmd = args.trim();
+      if (ctx.mode === 'tui' && goal && (!cmd || (cmd === 'edit' && !active()))) {
+        const current = goal;
+        const state = view();
+        cmd = await manage(ctx, current, () => (current === goal ? view() : state), MAX, tui, cmd);
+        if (!cmd) return;
+        if (goal !== current || starting || ctx.signal?.aborted)
+          return ctx.ui.notify('Goal changed; reopen /goal.', 'warning');
+      }
+      if (!cmd) return ctx.ui.notify(display(ctx) ?? 'No goal set', 'info');
       if (cmd === 'clear') {
         cancel();
         goal = undefined;

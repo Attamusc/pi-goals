@@ -33,7 +33,7 @@ function host() {
       messages.push(msg);
     },
   };
-  goals(pi);
+  goals(pi, {});
   return {
     entries,
     messages,
@@ -112,6 +112,38 @@ test('a completed widget clears on ordinary input, not inspection, without delet
   await h.run('input', { source: 'interactive', text: 'next task' });
   assert.deepEqual(widgets.at(-1), ['pi-goals', undefined]);
   assert.equal(h.latest().status, 'complete');
+});
+
+test('inspector actions respect changed goals, cancellation and command guards', async () => {
+  const h = host();
+  h.ctx.mode = 'tui';
+  h.ctx.ui.setWidget = () => {};
+  await h.run('goal', 'first');
+  h.ctx.ui.custom = async () => 'pause';
+  await h.run('goal', '');
+  assert.equal(h.latest().status, 'paused');
+  h.ctx.ui.custom = async () => 'resume';
+  h.ctx.ui.confirm = async () => false;
+  await h.run('goal', '');
+  assert.equal(h.messages.length, 1);
+  h.ctx.ui.confirm = async () => true;
+  h.ctx.isIdle = () => false;
+  await h.run('goal', '');
+  assert.equal(h.messages.length, 1);
+  h.ctx.isIdle = () => true;
+  h.ctx.ui.editor = async (_, initial) => {
+    assert.equal(initial, 'first');
+    return 'second';
+  };
+  await h.run('goal', 'edit');
+  assert.equal(h.latest().objective, 'second');
+  h.ctx.ui.custom = async () => {
+    await h.run('goal', 'pause');
+    return 'clear';
+  };
+  await h.run('goal', '');
+  assert.equal(h.latest().status, 'paused');
+  assert.match(h.notices.at(-1), /changed/);
 });
 
 test('bad flags and command collisions never start the model', async () => {

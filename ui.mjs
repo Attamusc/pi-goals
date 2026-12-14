@@ -58,3 +58,107 @@ export function widgetLines(view, width, theme, { truncateToWidth, wrapTextWithA
   }
   return lines;
 }
+
+function summary(goal, state, width, theme, { visibleWidth, wrapTextWithAnsi }) {
+  const split = width >= 84;
+  const left = split ? Math.floor(width / 2) : width;
+  const right = split ? width - left - 3 : width;
+  const heading = (label) => theme.fg('muted', label);
+  const wrap = (value, size) => wrapTextWithAnsi(plain(value), Math.max(1, size));
+  const objective = [];
+  const criteria = [];
+  for (const line of goal.objective?.split('\n') ?? []) {
+    const item = /^\s*[-*] \[[ xX]\]\s+(.+)/.exec(line);
+    if (item) criteria.push(...wrap('• ' + item[1], right));
+    else if (line.trim()) objective.push(...wrap(line, left));
+  }
+  const details = [];
+  if (objective.length) details.push(heading('Objective'), ...objective, '');
+  if (goal.check) {
+    const result = goal.proof ? (goal.proof.ok ? 'passed' : 'failed') : 'not verified';
+    details.push(heading('Last check · ' + result), ...wrap(goal.check, left), '');
+  }
+  const evidence = [
+    ...(criteria.length ? [heading('Criteria · as supplied'), ...criteria, ''] : []),
+    heading('Assessment'),
+    ...wrap(state.reason, right),
+    ...(state.hint ? ['', ...wrap(state.hint, right)] : []),
+  ];
+  if (!split || !details.length) return [...details, ...evidence];
+  return Array.from({ length: Math.max(details.length, evidence.length) }, (_, i) => {
+    const line = details[i] ?? '';
+    return (
+      line +
+      ' '.repeat(Math.max(0, left - visibleWidth(line))) +
+      theme.fg('dim', ' │ ') +
+      (evidence[i] ?? '')
+    );
+  });
+}
+
+export function inspector(ctx, goal, view, max, kit) {
+  const { matchesKey, truncateToWidth, wrapTextWithAnsi } = kit;
+  return ctx.ui.custom((screen, theme, keys, done) => {
+    let offset = 0;
+    const active = goal.status === 'active';
+    const primary = goal.status === 'complete' ? 'Revalidate' : 'Resume';
+    return {
+      invalidate() {},
+      render(width) {
+        const state = view();
+        const title = theme.fg(state.color, '/goal · ' + state.phase + state.saved);
+        const remaining = Math.max(0, Math.ceil((goal.deadline - Date.now()) / 60000));
+        const budget =
+          goal.used + '/' + max + ' follow-ups' + (active ? ' · ' + remaining + 'm left' : '');
+        const actions =
+          (active ? 'P Pause' : 'R ' + primary + ' · E Edit') + ' · C Clear · Esc Close';
+        const footer = wrapTextWithAnsi(actions, Math.max(1, width)).map((line) =>
+          theme.fg('accent', line),
+        );
+        const body = summary(goal, state, width, theme, kit);
+        const height = Math.max(1, screen.terminal.rows - footer.length - 7);
+        offset = Math.max(0, Math.min(offset, body.length - height));
+        const scroll = body.length > height ? '↑↓ ' + (offset + 1) + '/' + body.length + ' · ' : '';
+        return [
+          title,
+          ...body.slice(offset, offset + height),
+          theme.fg('muted', scroll + budget),
+          ...footer,
+        ].map((line) => truncateToWidth(line, width));
+      },
+      handleInput(data) {
+        if (keys.matches(data, 'tui.select.cancel')) return done();
+        if (keys.matches(data, 'tui.select.up')) offset--;
+        else if (keys.matches(data, 'tui.select.down')) offset++;
+        else if (active && matchesKey(data, 'p')) return done('pause');
+        else if (!active && matchesKey(data, 'r')) return done('resume');
+        else if (!active && matchesKey(data, 'e')) return done('edit');
+        else if (matchesKey(data, 'c')) return done('clear');
+        else return;
+        screen.requestRender();
+      },
+    };
+  });
+}
+
+export async function manage(ctx, goal, view, max, kit, cmd) {
+  if (!goal) return;
+  if (!cmd) {
+    cmd = await inspector(ctx, goal, view, max, kit);
+    if (!cmd) return;
+    if (
+      cmd === 'clear' &&
+      !(await ctx.ui.confirm('Clear this goal?', 'This does not stop running jobs.'))
+    )
+      return;
+    if (
+      cmd === 'resume' &&
+      !(await ctx.ui.confirm('Start a fresh pursuit?', 'This can run tools and use model calls.'))
+    )
+      return;
+  }
+  if (cmd !== 'edit') return cmd;
+  const spec = [goal.check && '--check ' + goal.check, goal.objective].filter(Boolean).join(' :: ');
+  const edited = await ctx.ui.editor('Edit goal · submit to start a fresh pursuit', spec);
+  if (edited?.trim()) return 'edit ' + edited.trim();
+}
