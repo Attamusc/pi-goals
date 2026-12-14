@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync 
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import goals from '../index.mjs';
+import goals from '../goals.mjs';
 import { checkGate, judge, parseGoal, snapshot, verdict, redact } from '../evidence.mjs';
 
 function host() {
@@ -98,6 +98,20 @@ test('saved outcomes survive reload and tree changes without restarting or reusi
     assert.equal(h.latest().status, 'active');
     assert.equal(h.latest().proof, undefined);
   }
+});
+
+test('a completed widget clears on ordinary input, not inspection, without deleting history', async () => {
+  const h = host();
+  const widgets = [];
+  h.ctx.mode = 'tui';
+  h.ctx.ui.setWidget = (name, factory) => widgets.push([name, factory]);
+  await h.run('goal', 'original');
+  h.latest().status = 'complete';
+  await h.run('session_start', {});
+  assert.equal(typeof widgets.at(-1)[1], 'function');
+  await h.run('input', { source: 'interactive', text: 'next task' });
+  assert.deepEqual(widgets.at(-1), ['pi-goals', undefined]);
+  assert.equal(h.latest().status, 'complete');
 });
 
 test('bad flags and command collisions never start the model', async () => {
